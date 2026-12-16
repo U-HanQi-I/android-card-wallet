@@ -1,0 +1,37 @@
+name: Remove retired wallet APKs
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/remove-wallet-preview.yml']
+permissions:
+  contents: write
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - name: Check exact asset IDs, remove retired APKs and refresh notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: python
+        run: |
+          import json, subprocess
+          def api(path, method="GET", data=None):
+              args = ["gh","api","--method",method,"repos/U-HanQi-I/android-card-wallet/releases/"+path]
+              if data is not None: args += ["--input","-"]
+              result = subprocess.check_output(args, input=json.dumps(data).encode() if data else None)
+              return json.loads(result) if result else None
+          for tag, rid, aid, keep in [("v1.3",484668392,890076922,890076916),("v1.4",484694571,890155276,890155280)]:
+              release = api(str(rid))
+              base = "card-wallet-android-"+tag
+              assets = {a["id"]:a["name"] for a in release["assets"]}
+              assert release["tag_name"] == tag and assets[keep] == base+".apk"
+              if aid in assets:
+                  assert assets[aid] == base+"-preview.apk"
+                  api("assets/"+str(aid),"DELETE")
+              body = "\n".join(line for line in release["body"].splitlines() if base+"-preview.apk" not in line)
+              body = body.replace("两个版本均沿用各自 v1.3","沿用 v1.3 原版").replace("两个 APK 均为","此 APK 为")
+              updated = api(str(rid),"PATCH",{"body":body})
+              ids = [a["id"] for a in updated["assets"]]
+              assert keep in ids and aid not in ids
+              print(tag, "verified", ids)
