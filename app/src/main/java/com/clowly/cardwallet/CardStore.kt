@@ -12,7 +12,7 @@ import java.nio.file.StandardCopyOption.ATOMIC_MOVE
 import java.nio.file.StandardCopyOption.REPLACE_EXISTING
 import java.util.UUID
 
-private const val MAX_IMAGE_SIZE = 50L * 1024 * 1024
+internal const val MAX_IMAGE_SIZE = 50L * 1024 * 1024
 private const val SCHEMA_VERSION = 2
 private const val MAX_ENCRYPTED_FIELDS_SIZE = 128
 
@@ -95,6 +95,37 @@ internal class CardStore(
         val ordered = ids.map(byId::getValue)
         if (ordered != current) writeIndex(ordered)
         return ordered
+    }
+
+    @Synchronized
+    fun backup(output: java.io.OutputStream, password: CharArray) {
+        WalletBackup.write(output, password, list(), ::imageFile)
+    }
+
+    @Synchronized
+    fun restore(input: InputStream, password: CharArray): Pair<List<SavedCard>, Int> {
+        val current = list()
+        val existing = current.mapTo(hashSetOf()) { it.id }
+        val additions = mutableListOf<SavedCard>()
+        var skipped = 0
+        if (!directory.isDirectory && !directory.mkdirs()) throw IOException("Cannot create wallet directory")
+        try {
+            WalletBackup.read(input, password) { id, details, image ->
+                if (id in existing) {
+                    val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+                    while (image.read(buffer) != -1) { /* Authenticate skipped images too. */ }
+                    skipped++
+                } else {
+                    additions.add(SavedCard(id, details, copyImage(image).name))
+                }
+            }
+            val result = (current + additions) to skipped
+            if (additions.isNotEmpty()) writeIndex(result.first)
+            return result
+        } catch (failure: Exception) {
+            additions.forEach { imageFile(it).delete() }
+            throw failure
+        }
     }
 
     private fun copyImage(source: InputStream): File {

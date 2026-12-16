@@ -114,7 +114,7 @@ private fun WalletApp(wallet: WalletViewModel) {
                 page, order, wallet::imageFile, wallet.busy, wallet::moveCard, goBack, wallet::saveOrder,
             )
             else -> HomeScreen(
-                onSort = wallet::startSorting,
+                onSort = wallet::startSorting, backupMenu = { BackupMenu(wallet) },
                 modifier = page, cards = wallet.cards, listState = scrollState,
                 imageFile = wallet::imageFile, onOpen = wallet::open,
                 onAdd = { add.launch(selectImage) },

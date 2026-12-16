@@ -153,6 +153,54 @@ internal class WalletViewModel(
 
     fun clearError() { error = null }
 
+    private var pendingPassword: CharArray? = null
+    var transfer by mutableStateOf<String?>(null)
+        private set
+
+    fun prepareTransfer(password: CharArray) {
+        pendingPassword?.fill('\u0000')
+        pendingPassword = password
+    }
+
+    override fun onCleared() {
+        pendingPassword?.fill('\u0000')
+        super.onCleared()
+    }
+
+    fun finishTransfer(uri: Uri?, restoring: Boolean) {
+        val password = pendingPassword
+        pendingPassword = null
+        if (uri == null || busy || password == null) {
+            password?.fill('\u0000')
+            if (uri != null) error = "操作已中断，请重新选择文件。"
+            return
+        }
+        val failure = if (restoring) "恢复失败，请检查密码、备份文件和剩余空间。"
+            else "备份失败，请检查存储空间并重新导出。"
+        perform(failure) {
+            transfer = if (restoring) "正在校验并恢复卡片…" else "正在加密备份…"
+            try {
+                val resolver = getApplication<Application>().contentResolver
+                if (restoring) {
+                    val (updated, skipped) = withContext(Dispatchers.IO) {
+                        checkNotNull(resolver.openInputStream(uri)).use { store.restore(it, password) }
+                    }
+                    val added = updated.size - cards.size
+                    cards = updated
+                    error = "已恢复 ${added} 张，跳过 ${skipped} 张已有卡片。"
+                } else {
+                    withContext(Dispatchers.IO) {
+                        checkNotNull(resolver.openOutputStream(uri, "wt")).use { store.backup(it, password) }
+                    }
+                    error = "已加密备份 ${cards.size} 张卡片。"
+                }
+            } finally {
+                password.fill('\u0000')
+                transfer = null
+            }
+        }
+    }
+
     fun save() {
         if (busy || !editing || editorImage == null) return
         val id = selectedId

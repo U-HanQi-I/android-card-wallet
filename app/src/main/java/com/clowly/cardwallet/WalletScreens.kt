@@ -62,7 +62,7 @@ private val SidePadding = 22.dp
 @Composable
 internal fun HomeScreen(
     modifier: Modifier, cards: List<SavedCard>, listState: LazyListState,
-    imageFile: (SavedCard) -> File, onOpen: (SavedCard) -> Unit, onAdd: () -> Unit, onSort: () -> Unit,
+    imageFile: (SavedCard) -> File, onOpen: (SavedCard) -> Unit, onAdd: () -> Unit, onSort: () -> Unit, backupMenu: @Composable () -> Unit,
 ) {
     Box(modifier, contentAlignment = Alignment.TopCenter) {
         Column(Modifier.widthIn(max = PageWidth).fillMaxSize()) {
@@ -75,6 +75,9 @@ internal fun HomeScreen(
                     Text("我的收藏", color = Quiet, fontSize = 12.sp, letterSpacing = 2.sp, fontWeight = FontWeight.Medium)
                     Text("卡包", color = Ink, fontSize = 40.sp, lineHeight = 48.sp, fontWeight = FontWeight.Bold)
                 }
+                Spacer(Modifier.weight(1f))
+                backupMenu()
+                Spacer(Modifier.width(6.dp))
                 FilledIconButton(
                     onClick = onAdd,
                     modifier = Modifier.size(54.dp),

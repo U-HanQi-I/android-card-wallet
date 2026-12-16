@@ -1,3 +1,6 @@
+import java.security.KeyStore
+import java.security.MessageDigest
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -13,8 +16,34 @@ android {
         applicationId = "com.clowly.cardwallet"
         minSdk = 26
         targetSdk = 35
-        versionCode = 4
-        versionName = "1.3"
+        versionCode = 5
+        versionName = "1.4"
+    }
+
+    // Only opt in on the signing machine. Never generate a replacement key.
+    if (providers.gradleProperty("walletSign").orNull == "true") {
+        val folder = file(providers.environmentVariable("WALLET_SIGNING_DIR").get())
+        val signing = signingConfigs.create("wallet") {
+            storeFile = folder.resolve("wallet.p12")
+            storeType = "PKCS12"
+            storePassword = folder.resolve("password").readText().trim()
+            keyAlias = "wallet"
+            keyPassword = storePassword
+            val keyStore = KeyStore.getInstance("PKCS12")
+            storeFile!!.inputStream().use { keyStore.load(it, storePassword!!.toCharArray()) }
+            val hash = MessageDigest.getInstance("SHA-256")
+                .digest(keyStore.getCertificate("wallet").encoded)
+                .joinToString("") { "%02x".format(it) }
+            check(hash == "a87aa8921bb0aad1e189728167c6b504b0d7d5d7980a53e668b13400b0854531") {
+                "Signing certificate does not match Card Wallet v1.3"
+            }
+        }
+        buildTypes.getByName("release").signingConfig = signing
+    }
+    buildTypes.create("preview") {
+        initWith(buildTypes.getByName("release"))
+        applicationIdSuffix = ".preview"
+        matchingFallbacks += "release"
     }
 
     buildFeatures { compose = true }
