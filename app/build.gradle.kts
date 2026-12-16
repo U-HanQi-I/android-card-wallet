@@ -40,12 +40,6 @@ android {
         }
         buildTypes.getByName("release").signingConfig = signing
     }
-    buildTypes.create("preview") {
-        initWith(buildTypes.getByName("release"))
-        applicationIdSuffix = ".preview"
-        matchingFallbacks += "release"
-    }
-
     buildFeatures { compose = true }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

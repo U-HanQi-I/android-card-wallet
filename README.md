@@ -24,12 +24,12 @@ APK 位于 `app/build/outputs/apk/debug/app-debug.apk`。这是用于安装体�
 
 新设备上点「备份与恢复」→「从备份恢复」，输入原密码并选择文件。空卡包会还原备份中的顺序。非空卡包保留本机顺序并追加缺少的卡片，按内部 ID 跳过已存在的卡片。同一张卡如果分别手动添加过，会被视为两张。请先检查恢复结果，再处理旧设备。单个备份支持最多 10000 张卡片。
 
-1.3 原包名版与并存版请各自安装对应的 1.4。两个版本可以用同一个备份文件迁移。1.2 签名不同且不支持导出，请保留旧版。
+1.3 原版可直接覆盖升级到 1.4。1.2 签名不同且不支持导出，请保留旧版。
 
 ## 固定签名构建
 
 设置环境变量 WALLET_SIGNING_DIR 指向仓库之外的本地签名目录，内含 wallet.p12（别名 wallet）和 password 文件。构建会核对 1.3 签名证书的 SHA-256，密钥缺失或证书不匹配时终止。不要将这两个文件上传到仓库。普通 debug 构建仅供本地调试。
 
 ```sh
-./gradlew -PwalletSign=true :app:assembleRelease :app:assemblePreview :app:testReleaseUnitTest :app:lintRelease
+./gradlew -PwalletSign=true :app:assembleRelease :app:testReleaseUnitTest :app:lintRelease
 ```
