@@ -19,7 +19,7 @@ jobs:
         run: |
           set -euo pipefail
           for apk in card-wallet-android-v1.3.apk card-wallet-android-v1.3-preview.apk; do
-            gh api -H 'Accept: application/vnd.github.raw+json' "repos/$GH_REPO/contents/downloads/$apk?ref=$TARGET" > "$apk"
+            curl -fsSL --retry 3 "https://raw.githubusercontent.com/$GH_REPO/$TARGET/downloads/$apk" -o "$apk"
           done
           sha256sum -c <<'SUMS'
           131433d8b98559371bc8b0b994b36f5852fdaf8982099710910b0e2fc4b5ec82  card-wallet-android-v1.3-preview.apk
