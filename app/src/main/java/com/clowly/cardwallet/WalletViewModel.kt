@@ -19,7 +19,7 @@ internal class WalletViewModel(
     application: Application,
     private val saved: SavedStateHandle,
 ) : AndroidViewModel(application) {
-    private val store = CardStore(File(application.noBackupFilesDir, "wallet")) { file ->
+    private val store = CardStore(File(application.noBackupFilesDir, "wallet"), AesCardSecretCipher(AndroidCardKey::get)) { file ->
         val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(file.absolutePath, options)
         if (options.outWidth <= 0 || options.outHeight <= 0) throw InvalidImage()
@@ -33,8 +33,13 @@ internal class WalletViewModel(
         private set
     var pickedImage by mutableStateOf(saved.get<String>("image"))
         private set
-    var note by mutableStateOf(saved.get<String>("note") ?: "")
+    var draft by mutableStateOf(CardDetails())
         private set
+    var validation by mutableStateOf<CardFieldError?>(null)
+        private set
+    var shownSecret by mutableStateOf<CardSecret?>(null)
+        private set
+    private var restoreEditor = editing
     var loading by mutableStateOf(true)
         private set
     var loadFailed by mutableStateOf(false)
@@ -58,7 +63,10 @@ internal class WalletViewModel(
                 if (selectedId != null && selected == null) {
                     setSelected(null)
                     closeEditor()
+                } else if (restoreEditor) {
+                    draft = selected?.details?.asEditorDraft() ?: CardDetails()
                 }
+                restoreEditor = false
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
@@ -72,6 +80,7 @@ internal class WalletViewModel(
     fun imageFile(card: SavedCard): File = store.imageFile(card)
 
     fun open(card: SavedCard) {
+        hideSecrets()
         setSelected(card.id)
     }
 
@@ -79,14 +88,16 @@ internal class WalletViewModel(
         // The system picker can return before the index has loaded after process recreation.
         if (busy) return
         setSelected(null)
-        changeNote("")
+        changeDraft(CardDetails())
+        hideSecrets()
         replaceImage(uri)
         setEditorOpen(true)
     }
 
     fun beginEdit() {
         val card = selected ?: return
-        changeNote(card.note)
+        changeDraft(card.details.asEditorDraft())
+        hideSecrets()
         clearPickedImage()
         setEditorOpen(true)
     }
@@ -97,14 +108,46 @@ internal class WalletViewModel(
         saved["image"] = pickedImage
     }
 
-    fun changeNote(value: String) {
-        if (value.length > MAX_NOTE_LENGTH) return
-        note = value
-        saved["note"] = value
+    fun changeDraft(value: CardDetails) {
+        if (busy) return
+        draft = value
+        validation = null
+    }
+
+    fun toggleSecret(secret: CardSecret) {
+        if (!busy) shownSecret = if (shownSecret == secret) null else secret
+    }
+
+    fun hideSecrets() {
+        shownSecret = null
+    }
+
+    var sortDraft by mutableStateOf<List<SavedCard>?>(null)
+        private set
+
+    fun startSorting() {
+        if (!busy && cards.size > 1) sortDraft = cards
+    }
+
+    fun moveCard(id: String, destination: Int) {
+        if (!busy) sortDraft = sortDraft?.moveCardTo(id, destination)
+    }
+
+    fun saveOrder() {
+        val order = sortDraft ?: return
+        perform("无法保存卡片顺序，请重试。") {
+            cards = withContext(Dispatchers.IO) { store.reorder(order.map { it.id }) }
+            sortDraft = null
+        }
     }
 
     fun back() {
+        if (!busy && sortDraft != null) {
+            sortDraft = null
+            return
+        }
         if (busy) return
+        hideSecrets()
         if (editing) closeEditor() else setSelected(null)
     }
 
@@ -113,16 +156,23 @@ internal class WalletViewModel(
     fun save() {
         if (busy || !editing || editorImage == null) return
         val id = selectedId
-        val message = note
+        val details = draft.forStorage()
+        val invalid = details.validationError()
+        if (invalid != null) {
+            validation = invalid
+            error = invalid.message
+            return
+        }
+        hideSecrets()
         val uri = pickedImage?.let(Uri::parse)
         perform("无法保存卡片，请重新选择卡面后重试。") {
             val (card, updated) = withContext(Dispatchers.IO) {
                 val card = if (uri != null) {
                     val stream = getApplication<Application>().contentResolver.openInputStream(uri)
                         ?: throw InvalidImage()
-                    stream.use { store.save(id, message, it) }
+                    stream.use { store.save(id, details, it) }
                 } else {
-                    store.save(id, message, null)
+                    store.save(id, details, null)
                 }
                 card to store.list()
             }
@@ -182,6 +232,8 @@ internal class WalletViewModel(
     private fun closeEditor() {
         setEditorOpen(false)
         clearPickedImage()
-        changeNote("")
+        draft = CardDetails()
+        validation = null
+        hideSecrets()
     }
 }

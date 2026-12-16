@@ -1,5 +1,11 @@
 package com.clowly.cardwallet
 
+import android.content.ClipData
+import android.content.ClipDescription
+import android.content.ClipboardManager
+import android.os.Build
+import android.os.PersistableBundle
+import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -8,6 +14,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -25,11 +32,18 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.OffsetMapping
+import androidx.compose.ui.text.input.TransformedText
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
@@ -48,7 +62,7 @@ private val SidePadding = 22.dp
 @Composable
 internal fun HomeScreen(
     modifier: Modifier, cards: List<SavedCard>, listState: LazyListState,
-    imageFile: (SavedCard) -> File, onOpen: (SavedCard) -> Unit, onAdd: () -> Unit,
+    imageFile: (SavedCard) -> File, onOpen: (SavedCard) -> Unit, onAdd: () -> Unit, onSort: () -> Unit,
 ) {
     Box(modifier, contentAlignment = Alignment.TopCenter) {
         Column(Modifier.widthIn(max = PageWidth).fillMaxSize()) {
@@ -76,7 +90,10 @@ internal fun HomeScreen(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text("全部卡片", color = Ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                    Text("${cards.size} 张", color = Quiet, fontSize = 13.sp)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("${cards.size} 张", color = Quiet, fontSize = 13.sp)
+                        if (cards.size > 1) TextButton(onClick = onSort) { Text("排序") }
+                    }
                 }
                 BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)) {
                     val cardHeight = (maxWidth - SidePadding * 2) / 1.586f
@@ -88,8 +105,8 @@ internal fun HomeScreen(
                         verticalArrangement = Arrangement.spacedBy(reveal - cardHeight),
                     ) {
                         itemsIndexed(cards, key = { _, card -> card.id }) { index, card ->
-                            val name = card.note.lineSequence().firstOrNull { it.isNotBlank() }?.take(30)
-                            val label = "第 ${index + 1} 张卡片" + if (name == null) "" else "，$name"
+                            val name = card.details.name.ifBlank { card.details.bank }.take(30)
+                            val label = "第 ${index + 1} 张卡片" + if (name.isEmpty()) "" else "，$name"
                             Box(
                                 Modifier.fillMaxWidth().height(cardHeight).zIndex(index.toFloat()),
                             ) {
@@ -124,7 +141,7 @@ private fun EmptyWallet(modifier: Modifier, onAdd: () -> Unit) {
         Spacer(Modifier.height(22.dp))
         Text("还没有卡片", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(10.dp))
-        Text("从相册选一张卡面，把它和备注一起收进卡包。", color = Quiet, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyMedium)
+        Text("从相册选一张卡面，把它和卡片资料一起收进卡包。", color = Quiet, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyMedium)
         Spacer(Modifier.height(22.dp))
         Button(onClick = onAdd, modifier = Modifier.heightIn(min = 48.dp)) { Text("添加第一张卡片") }
     }
@@ -151,19 +168,38 @@ private fun DecorativeCard(start: Color, end: Color, modifier: Modifier) {
 
 @Composable
 internal fun DetailScreen(
-    modifier: Modifier, model: File, note: String,
+    modifier: Modifier, model: File, details: CardDetails,
+    shown: CardSecret?, onToggle: (CardSecret) -> Unit,
     onBack: () -> Unit, onEdit: () -> Unit, onDelete: () -> Unit, busy: Boolean,
 ) {
     Page(modifier, "卡片详情", onBack, action = { TextButton(onClick = onEdit, enabled = !busy) { Text("编辑") } }) {
         CardImage(model, ContentScale.Fit, Modifier.fillMaxWidth().heightIn(max = 440.dp).aspectRatio(1.35f), "完整卡面")
         Surface(shape = RoundedCornerShape(20.dp), color = CardWhite, modifier = Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("备注", fontWeight = FontWeight.SemiBold)
-                Text(
-                    if (note.isBlank()) "暂无备注" else note,
-                    color = if (note.isBlank()) Quiet else Ink,
-                    style = MaterialTheme.typography.bodyLarge,
-                )
+            Column(Modifier.padding(horizontal = 20.dp, vertical = 18.dp)) {
+                Text("卡片资料", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
+                Spacer(Modifier.height(8.dp))
+                DetailValue("卡名", details.name)
+                DetailValue("发卡银行", details.bank)
+                if (details.number.isNotEmpty()) {
+                    val visible = shown == CardSecret.Number
+                    DetailValue("卡号", if (visible) groupCardNumber(details.number) else maskedCardNumber(details.number)) {
+                        Row {
+                            if (visible) CopyCardNumberButton(details.number, busy)
+                            SecretButton("卡号", visible, busy) { onToggle(CardSecret.Number) }
+                        }
+                    }
+                }
+                DetailValue("有效期", details.expiry)
+                if (details.cvv.isNotEmpty()) {
+                    val visible = shown == CardSecret.Cvv
+                    DetailValue("CVV/CVC", if (visible) details.cvv else "•••") {
+                        SecretButton("CVV", visible, busy) { onToggle(CardSecret.Cvv) }
+                    }
+                }
+                DetailValue("其他备注", details.note)
+                if (details == CardDetails()) {
+                    Text("暂无卡片资料", color = Quiet, modifier = Modifier.padding(vertical = 8.dp))
+                }
             }
         }
         TextButton(
@@ -174,9 +210,59 @@ internal fun DetailScreen(
 }
 
 @Composable
+private fun DetailValue(label: String, value: String, action: (@Composable () -> Unit)? = null) {
+    if (value.isBlank()) return
+    HorizontalDivider(color = Line)
+    Row(
+        Modifier.fillMaxWidth().padding(vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text(label, color = Quiet, style = MaterialTheme.typography.labelMedium)
+            Text(value, color = Ink, style = MaterialTheme.typography.bodyLarge)
+        }
+        action?.invoke()
+    }
+}
+
+@Composable
+private fun CopyCardNumberButton(number: String, busy: Boolean) {
+    val context = LocalContext.current
+    TextButton(
+        enabled = !busy,
+        modifier = Modifier.semantics { contentDescription = "复制卡号" },
+        onClick = {
+            val clipboard = context.getSystemService(ClipboardManager::class.java)
+            if (clipboard != null) {
+                val clip = ClipData.newPlainText("卡号", number).apply {
+                    description.extras = PersistableBundle().apply {
+                        putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
+                    }
+                }
+                clipboard.setPrimaryClip(clip)
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+                    Toast.makeText(context, "卡号已复制", Toast.LENGTH_SHORT).show()
+                }
+            }
+        },
+    ) { Text("复制", maxLines = 1) }
+}
+
+@Composable
+private fun SecretButton(label: String, visible: Boolean, busy: Boolean, onToggle: () -> Unit) {
+    val verb = if (visible) "隐藏" else "显示"
+    TextButton(
+        onClick = onToggle, enabled = !busy,
+        modifier = Modifier.semantics { contentDescription = "$verb$label" },
+    ) { Text(verb, maxLines = 1) }
+}
+
+@Composable
 internal fun EditScreen(
-    modifier: Modifier, existing: Boolean, model: Any?, note: String, busy: Boolean,
-    onNote: (String) -> Unit, onBack: () -> Unit, onChoose: () -> Unit, onSave: () -> Unit,
+    modifier: Modifier, existing: Boolean, model: Any?, details: CardDetails, busy: Boolean,
+    onDetails: (CardDetails) -> Unit, shown: CardSecret?, onToggle: (CardSecret) -> Unit, invalid: CardFieldError?,
+    onBack: () -> Unit, onChoose: () -> Unit, onSave: () -> Unit,
 ) {
     Page(
         modifier.imePadding(),
@@ -188,30 +274,91 @@ internal fun EditScreen(
         },
     ) {
         if (model != null) {
-            CardImage(model, ContentScale.Fit, Modifier.fillMaxWidth().heightIn(max = 350.dp).aspectRatio(1.586f), "卡面预览")
+            CardImage(model, ContentScale.Fit, Modifier.fillMaxWidth().heightIn(max = 210.dp).aspectRatio(1.586f), "卡面预览")
         }
         OutlinedButton(onClick = onChoose, enabled = !busy) {
             Text(if (model == null) "选择卡面" else "更换卡面")
         }
-        OutlinedTextField(
-            value = note,
-            onValueChange = onNote,
-            modifier = Modifier.fillMaxWidth(),
-            label = { Text("备注（选填）") },
-            placeholder = { Text("写点你想记住的信息…") },
-            shape = RoundedCornerShape(18.dp),
-            minLines = 3,
-            maxLines = 7,
-            enabled = !busy,
-            supportingText = if (note.length > 1800) {
-                { Text("${note.length}/$MAX_NOTE_LENGTH") }
-            } else null,
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedContainerColor = CardWhite,
-                unfocusedContainerColor = CardWhite,
-            ),
-        )
+
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text("卡片资料", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Text("全部选填", style = MaterialTheme.typography.labelMedium, color = Quiet)
+            }
+            WalletField("卡名", details.name, { onDetails(details.copy(name = it.take(MAX_NAME_LENGTH))) }, busy,
+                hint = "例如：日常消费卡")
+            WalletField("发卡银行", details.bank, { onDetails(details.copy(bank = it.take(MAX_NAME_LENGTH))) }, busy)
+            val showNumber = shown == CardSecret.Number
+            WalletField(
+                "卡号", details.number, { onDetails(details.copy(number = numericText(it))) }, busy,
+                keyboard = KeyboardType.NumberPassword, masked = !showNumber, error = invalid == CardFieldError.Number,
+                supporting = if (invalid == CardFieldError.Number) invalid.message else null,
+                trailing = if (details.number.isEmpty()) null else {
+                    { SecretButton("卡号", showNumber, busy) { onToggle(CardSecret.Number) } }
+                },
+            )
+            WalletField(
+                "有效期", details.expiry, { onDetails(details.copy(expiry = numericText(it))) }, busy,
+                keyboard = KeyboardType.Number, hint = "MM/YY，例如 08/29", error = invalid == CardFieldError.Expiry,
+                transformation = expiryTransformation,
+                supporting = if (invalid == CardFieldError.Expiry) invalid.message else null,
+            )
+            val showCvv = shown == CardSecret.Cvv
+            WalletField(
+                "CVV/CVC", details.cvv, { onDetails(details.copy(cvv = numericText(it))) }, busy,
+                keyboard = KeyboardType.NumberPassword, hint = "3 或 4 位数字", masked = !showCvv, error = invalid == CardFieldError.Cvv,
+                supporting = if (invalid == CardFieldError.Cvv) invalid.message else null,
+                trailing = if (details.cvv.isEmpty()) null else {
+                    { SecretButton("CVV", showCvv, busy) { onToggle(CardSecret.Cvv) } }
+                },
+            )
+            WalletField(
+                "其他备注", details.note, { onDetails(details.copy(note = it.take(MAX_NOTE_LENGTH))) }, busy,
+                hint = "写点你想记住的信息…", multipleLines = true,
+                supporting = if (details.note.length > 1800) "${details.note.length}/$MAX_NOTE_LENGTH" else null,
+            )
+        }
     }
+}
+
+private val expiryTransformation = VisualTransformation { input ->
+    if (input.length <= 2) {
+        TransformedText(input, OffsetMapping.Identity)
+    } else {
+        TransformedText(AnnotatedString(formatExpiry(input.text)), object : OffsetMapping {
+            override fun originalToTransformed(offset: Int): Int = if (offset <= 2) offset else offset + 1
+            override fun transformedToOriginal(offset: Int): Int = if (offset <= 2) offset else offset - 1
+        })
+    }
+}
+
+@Composable
+private fun WalletField(
+    label: String, value: String, onChange: (String) -> Unit, busy: Boolean,
+    hint: String? = null, keyboard: KeyboardType = KeyboardType.Text, masked: Boolean = false,
+    error: Boolean = false, supporting: String? = null, multipleLines: Boolean = false,
+    trailing: (@Composable () -> Unit)? = null, transformation: VisualTransformation = VisualTransformation.None,
+) {
+    OutlinedTextField(
+        value = value,
+        onValueChange = onChange,
+        modifier = Modifier.fillMaxWidth(),
+        label = { Text(label) },
+        placeholder = hint?.let { { Text(it) } },
+        shape = RoundedCornerShape(14.dp),
+        singleLine = !multipleLines,
+        minLines = if (multipleLines) 3 else 1,
+        maxLines = if (multipleLines) 7 else 1,
+        enabled = !busy,
+        keyboardOptions = KeyboardOptions(keyboardType = keyboard),
+        visualTransformation = if (masked) PasswordVisualTransformation() else transformation,
+        isError = error,
+        supportingText = supporting?.let { { Text(it) } },
+        trailingIcon = trailing,
+        colors = OutlinedTextFieldDefaults.colors(
+            focusedContainerColor = CardWhite, unfocusedContainerColor = CardWhite,
+        ),
+    )
 }
 
 @Composable
@@ -269,4 +416,64 @@ internal fun WalletConfirmation(
             TextButton(onClick = onConfirm, colors = ButtonDefaults.textButtonColors(contentColor = Red)) { Text(action) }
         },
     )
+}
+
+@Composable
+internal fun SortScreen(
+    modifier: Modifier, cards: List<SavedCard>, imageFile: (SavedCard) -> File,
+    busy: Boolean, move: (String, Int) -> Unit, cancel: () -> Unit, save: () -> Unit,
+) {
+    val list = androidx.compose.foundation.lazy.rememberLazyListState()
+    Box(modifier, contentAlignment = Alignment.TopCenter) {
+        Column(Modifier.widthIn(max = PageWidth).fillMaxSize()) {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                TextButton(enabled = !busy, onClick = cancel) { Text("取消") }
+                Text("卡片排序", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                TextButton(enabled = !busy, onClick = save) { Text(if (busy) "保存中…" else "保存") }
+            }
+            LazyColumn(
+                state = list,
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                itemsIndexed(cards) { index, card ->
+                    val name = card.details.name.ifBlank { card.details.bank }.ifBlank { "未命名卡片" }
+                    fun shift(to: Int) {
+                        move(card.id, to)
+                        val visible = list.layoutInfo.visibleItemsInfo
+                        if (to <= list.firstVisibleItemIndex) list.requestScrollToItem(to)
+                        else if (to >= (visible.lastOrNull()?.index ?: to) - 1) {
+                            list.requestScrollToItem((to - visible.size + 2).coerceIn(0, to))
+                        }
+                    }
+                    Surface(shape = RoundedCornerShape(18.dp), color = CardWhite) {
+                        Row(
+                            Modifier.fillMaxWidth().padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            CardImage(imageFile(card), ContentScale.Fit, Modifier.fillMaxWidth(.32f).aspectRatio(1.586f))
+                            Column(Modifier.weight(1f).padding(start = 10.dp)) {
+                                Text("${index + 1}  $name", fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    for ((label, to) in listOf("置顶" to 0, "上移" to index - 1, "下移" to index + 1)) {
+                                        TextButton(
+                                            onClick = { shift(to) },
+                                            enabled = !busy && to in cards.indices && to != index,
+                                            modifier = Modifier.weight(1f),
+                                            contentPadding = PaddingValues(0.dp),
+                                        ) { Text(label) }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
