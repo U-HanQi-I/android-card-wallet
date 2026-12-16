@@ -1,0 +1,38 @@
+name: Publish wallet v1.3
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/publish-wallet-v1.3.yml']
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TARGET: 290568dde360170dccbbb96615ba8ea8419ed808
+    steps:
+      - name: Verify and publish both APKs
+        shell: bash
+        run: |
+          set -euo pipefail
+          for apk in card-wallet-android-v1.3.apk card-wallet-android-v1.3-preview.apk; do
+            gh api -H 'Accept: application/vnd.github.raw+json' "repos/$GH_REPO/contents/downloads/$apk?ref=$TARGET" > "$apk"
+          done
+          sha256sum -c <<'SUMS'
+          131433d8b98559371bc8b0b994b36f5852fdaf8982099710910b0e2fc4b5ec82  card-wallet-android-v1.3-preview.apk
+          bc359addf49b85082882a4563ca4b6406ccdad4b4d5167324261312a5f720e3d  card-wallet-android-v1.3.apk
+          SUMS
+          cat > notes.md <<'NOTES'
+          首页有两张或更多卡片时，点「排序」即可置顶、上移或下移卡片。保存后重启仍会保留顺序。
+
+          **已有 v1.2 的用户请保留旧版。** 本次测试版更换了签名，无法覆盖安装。卸载或清除旧版数据会删除原有卡片。
+
+          - **card-wallet-android-v1.3-preview.apk** 可与旧版并存，数据独立，不会自动导入旧卡片。
+          - **card-wallet-android-v1.3.apk** 使用原包名，适合首次安装。
+
+          两个 APK 均为调试签名测试版，支持 Android 8.0 及以上。
+          NOTES
+          gh release create v1.3 --target "$TARGET" --title '卡包 v1.3 · 自定义卡片顺序' --notes-file notes.md card-wallet-android-v1.3*.apk
